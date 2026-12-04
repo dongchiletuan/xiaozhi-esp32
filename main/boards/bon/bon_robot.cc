@@ -30,16 +30,21 @@ constexpr int kBackoffMs = 350;        // gap mep ban: lui lai mot chut
 int64_t NowMs() { return esp_timer_get_time() / 1000; }
 }  // namespace
 
-BonRobot::BonRobot(i2c_master_bus_handle_t i2c_bus) {
+BonRobot::BonRobot(i2c_master_bus_handle_t i2c_bus) : i2c_bus_(i2c_bus) {
     mutex_ = xSemaphoreCreateMutex();
     tof_mutex_ = xSemaphoreCreateMutex();
     InitMotors();
 
-    tof_ok_ = tof_.Init(i2c_bus);
+    // Cam bien doi khi chua kip len nguon luc ESP32 vua bat -> thu vai lan
+    for (int i = 0; i < 3 && !tof_ok_; i++) {
+        if (i > 0) vTaskDelay(pdMS_TO_TICKS(50));
+        tof_ok_ = tof_.Init(i2c_bus_);
+    }
     if (tof_ok_) {
         CalibrateFloor();
     } else {
-        ESP_LOGE(TAG, "Khong tim thay cam bien ToF (0x29)! Bon se khong di toi duoc.");
+        // Khong bo cuoc: vong lap chinh va moi lenh di chuyen se thu ket noi lai
+        ESP_LOGE(TAG, "Khong tim thay cam bien ToF (0x29)! Se thu lai sau.");
         last_event_ = "tof_error";
     }
 
@@ -123,8 +128,62 @@ int BonRobot::ReadTof() {
     auto r = tof_.Measure(mm);
     xSemaphoreGive(tof_mutex_);
     int v = (r == Vl6180x::kOk) ? mm : (r == Vl6180x::kNoTarget ? -1 : -2);
+    if (v == -2) tof_errors_++;
     tof_mm_ = v;
     return v;
+}
+
+// Loi I2C thoang qua (nhieu tu dong co, day long, sut dien) thuong tu het:
+// khoi dong lai cam bien roi doc thu. Tra ve true neu da doc lai duoc.
+bool BonRobot::RecoverTof() {
+    for (int attempt = 0; attempt < 3; attempt++) {
+        vTaskDelay(pdMS_TO_TICKS(attempt == 0 ? 20 : 80));
+        xSemaphoreTake(tof_mutex_, portMAX_DELAY);
+        bool was_reset = tof_.WasReset();
+        bool ok = tof_.Init(i2c_bus_);
+        int mm = 0;
+        bool read_ok = ok && tof_.Measure(mm) != Vl6180x::kError;
+        xSemaphoreGive(tof_mutex_);
+        if (was_reset) tof_resets_++;
+        if (read_ok) {
+            bool first_time = !tof_ok_.load();
+            tof_ok_ = true;
+            tof_recovered_++;
+            ESP_LOGW(TAG, "Cam bien ToF da hoat dong lai (lan thu %d%s)", attempt + 1,
+                     was_reset ? ", cam bien vua bi sut dien" : "");
+            if (first_time) CalibrateFloor();
+            return true;
+        }
+    }
+    ESP_LOGE(TAG, "Cam bien ToF van loi sau 3 lan thu");
+    return false;
+}
+
+// Kiem tra truoc khi chay. Neu cam bien loi hoac chua thay mat ban thi tu thu sua
+// mot lan (do lai mat ban) truoc khi tu choi lenh.
+std::string BonRobot::CheckReady(bool need_floor) {
+    if (!tof_ok_.load() && !RecoverTof()) {
+        return "Nhi's distance sensor (ToF, under her nose) is not responding, so Nhi must not "
+               "drive forward, turn or dance (she could fall off the table). She can still move "
+               "backward. Tell the user the sensor has a problem: check its 4 wires (VCC, GND, "
+               "SDA, SCL), then switch Nhi off and on again.";
+    }
+    if (need_floor && !floor_found_.load() && !moving_.load()) {
+        CalibrateFloor();   // co the luc bat may Nhi dang duoc be tren tay
+    }
+    if (need_floor && !floor_found_.load()) {
+        return "Nhi cannot see the table surface under her nose (sensor reading " +
+               std::to_string(tof_mm_.load()) + " mm). Ask the user to put Nhi flat on the "
+               "table, then try again.";
+    }
+    return "";
+}
+
+void BonRobot::HappyWiggle() {
+    if (moving_.load() || !tof_ok_.load() || !floor_found_.load()) return;
+    // Cho tay roi khoi dau mot chut roi moi lac
+    SetPlan({{kStop, 0, 400}, {kLeft, 70, 180}, {kRight, 70, 180}, {kLeft, 70, 180},
+             {kRight, 70, 180}});
 }
 
 void BonRobot::CalibrateFloor() {
@@ -181,6 +240,7 @@ void BonRobot::Task() {
     int cur_speed = 0;
     int edge_count = 0, obstacle_count = 0;
     bool active = false;
+    int64_t next_retry = 0;
 
     auto finish = [&](const char* event) {
         Drive(kStop, 0);
@@ -216,7 +276,24 @@ void BonRobot::Task() {
 
         // 2. Khong co gi de lam: do ToF thinh thoang, cho lenh
         if (!active) {
-            ReadTof();
+            if (ReadTof() == -2) {
+                // Loi luc dung yen: cu 5 giay thu ket noi lai, khong bao gi bo cuoc
+                if (NowMs() >= next_retry) {
+                    if (!RecoverTof()) tof_ok_ = false;
+                    next_retry = NowMs() + 5000;
+                }
+            } else if (NowMs() >= next_retry) {
+                // Kiem tra dinh ky: cam bien bi sut dien thi tu cai dat lai
+                xSemaphoreTake(tof_mutex_, portMAX_DELAY);
+                bool was_reset = tof_.WasReset();
+                if (was_reset) tof_.Init(i2c_bus_);
+                xSemaphoreGive(tof_mutex_);
+                if (was_reset) {
+                    tof_resets_++;
+                    ESP_LOGW(TAG, "Cam bien ToF vua bi sut dien, da cai dat lai");
+                }
+                next_retry = NowMs() + 5000;
+            }
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
             continue;
         }
@@ -227,6 +304,15 @@ void BonRobot::Task() {
         // 3. Bao ve: chi khi di toi hoac xoay (mui Bon quet qua mep ban)
         if (step.dir == kForward || step.dir == kLeft || step.dir == kRight) {
             if (mm == -2) {
+                // Dung banh ngay (khong chay "mu"), thu sua cam bien roi chay tiep
+                Drive(kStop, 0);
+                int64_t paused_at = NowMs();
+                if (RecoverTof() && ReadTof() != -2) {
+                    step_end += NowMs() - paused_at;   // bu lai thoi gian da dung
+                    cur_speed = 0;                     // khoi dong mem lai
+                    continue;
+                }
+                tof_ok_ = false;
                 finish("tof_error");
                 Notify("Loi cam bien ToF", "confused");
                 continue;
@@ -244,7 +330,7 @@ void BonRobot::Task() {
                 }
                 finish("edge");
                 edge_count = 0;
-                Notify("Mep ban! Bon dung lai", "shocked");
+                Notify("Mep ban! Nhi dung lai", "shocked");
                 continue;
             }
             if (obstacle_count >= 2) {
@@ -299,7 +385,11 @@ std::string BonRobot::StatusJson() {
     s += floor_found_.load() ? "true" : "false";
     s += ", \"at_edge\": ";
     s += (tof_ok_ && IsEdge(mm)) ? "true" : "false";
-    s += ", \"last_event\": \"" + ev + "\"}";
+    s += ", \"last_event\": \"" + ev + "\"";
+    // Chan doan: loi nhieu ma tu sua duoc -> day long / nhieu; resets > 0 -> sut dien
+    s += ", \"sensor_read_errors\": " + std::to_string(tof_errors_.load());
+    s += ", \"sensor_auto_fixed\": " + std::to_string(tof_recovered_.load());
+    s += ", \"sensor_power_resets\": " + std::to_string(tof_resets_.load()) + "}";
     return s;
 }
 
@@ -308,11 +398,11 @@ void BonRobot::RegisterTools() {
 
     mcp.AddTool(
         "self.bon.move",
-        "Make Bon (the robot) drive on the table. Use when the user says things like "
-        "'Bon di toi / tien len' (forward), 'lui lai' (backward), 're trai / quay trai' (left), "
-        "'re phai / quay phai' (right). For turning by an angle (quay 90 do, quay mot vong) use self.bon.turn instead. "
-        "Bon automatically stops at table edges and low obstacles. The call returns at once "
-        "while Bon is still moving.\n"
+        "Make Nhi (the robot girl; her body tools are named 'bon') drive on the table. Use when "
+        "the user says things like 'Nhi di toi / tien len / lai day' (forward), 'lui lai' "
+        "(backward), 're trai' (left), 're phai' (right). For turning by an angle (quay 90 do, "
+        "quay mot vong) use self.bon.turn instead. Nhi automatically stops at table edges and low obstacles. The call returns at once "
+        "while Nhi is still moving.\n"
         "direction: forward | backward | left | right\n"
         "duration_ms: how long to move (forward default 1000)\n"
         "speed: percent, 30-100 (default 60)",
@@ -332,18 +422,12 @@ void BonRobot::RegisterTools() {
             else if (d == "right") dir = kRight;
             else return std::unexpected("direction must be forward, backward, left or right");
 
-            if (dir != kBackward && !tof_ok_) {
-                return std::unexpected("Bon's distance sensor is not working, so Bon must not "
-                                       "drive forward or turn (it could fall off the table).");
+            if (dir != kBackward) {
+                std::string why = CheckReady(true);
+                if (!why.empty()) return std::unexpected(why);
             }
-            if (dir != kBackward && !floor_found_.load()) {
-                return std::unexpected("Bon could not see the table surface when it started "
-                                       "(sensor reading " + std::to_string(tof_mm_.load()) +
-                                       " mm). Ask the user to put Bon flat on the table and say "
-                                       "'Bon do lai mat ban' (calibrate_floor).");
-            }
-            if (dir == kForward && IsEdge(tof_mm_.load())) {
-                return std::unexpected("Bon is at the table edge right now (sensor " +
+            if (dir == kForward && IsEdge(ReadTof())) {
+                return std::unexpected("Nhi is at the table edge right now (sensor " +
                                        std::to_string(tof_mm_.load()) + " mm, table " +
                                        std::to_string(baseline_mm_.load()) +
                                        " mm). Move backward or turn first.");
@@ -356,7 +440,7 @@ void BonRobot::RegisterTools() {
 
     mcp.AddTool(
         "self.bon.turn",
-        "Turn Bon in place by an angle. Use for 'Bon quay trai 90 do', 'quay phai', "
+        "Turn Nhi in place by an angle. Use for 'Nhi quay trai 90 do', 'quay phai', "
         "'quay mot vong' (360), 'quay lai phia sau' (180). A full circle takes about 3 "
         "seconds. Returns at once.\n"
         "direction: left | right\n"
@@ -372,17 +456,15 @@ void BonRobot::RegisterTools() {
             if (d == "left") dir = kLeft;
             else if (d == "right") dir = kRight;
             else return std::unexpected("direction must be left or right");
-            if (!tof_ok_ || !floor_found_.load()) {
-                return std::unexpected("Bon's distance sensor cannot see the table, so Bon "
-                                       "must not turn.");
-            }
+            std::string why = CheckReady(true);
+            if (!why.empty()) return std::unexpected(why);
             int ms = deg * TURN_MS_PER_360 / 360;
             SetPlan({{dir, TURN_SPEED, ms}});
             return std::string("{\"started\": true, \"degrees\": ") + std::to_string(deg) +
                    ", \"seconds\": " + std::to_string((ms + 500) / 1000) + "}";
         });
 
-    mcp.AddTool("self.bon.stop", "Stop Bon immediately ('Bon dung lai', 'dung').", PropertyList(),
+    mcp.AddTool("self.bon.stop", "Stop Nhi's wheels immediately ('Nhi dung lai', 'dung').", PropertyList(),
                 [this](const PropertyList&) -> ToolResult {
                     Stop();
                     return true;
@@ -390,12 +472,11 @@ void BonRobot::RegisterTools() {
 
     mcp.AddTool(
         "self.bon.dance",
-        "Make Bon do a happy little dance by wiggling left and right on the spot "
-        "('Bon nhay di', 'Bon mua di'). Takes about 6 seconds.",
+        "Make Nhi do a happy little dance by wiggling left and right on the spot "
+        "('Nhi nhay di', 'Nhi mua di', 'Nhi lac lu di'). Takes about 6 seconds.",
         PropertyList(), [this](const PropertyList&) -> ToolResult {
-            if (!tof_ok_) {
-                return std::unexpected("Distance sensor not working; Bon cannot dance safely.");
-            }
+            std::string why = CheckReady(true);
+            if (!why.empty()) return std::unexpected(why);
             int s = TURN_SPEED;
             SetPlan({{kLeft, s, 600},  {kRight, s, 600}, {kLeft, s, 600},  {kRight, s, 600},
                      {kForward, MOTOR_DEFAULT_SPEED, 400}, {kBackward, MOTOR_DEFAULT_SPEED, 400},
@@ -405,18 +486,21 @@ void BonRobot::RegisterTools() {
 
     mcp.AddTool(
         "self.bon.get_status",
-        "Get Bon's movement status: whether Bon is moving, the distance sensor reading, "
-        "and last_event (edge = stopped at a table edge, obstacle = something in front, "
-        "tof_error = sensor problem). Use it when asked why Bon stopped.",
+        "Get Nhi's movement and sensor status: whether Nhi is moving, the distance sensor "
+        "reading, last_event (edge = stopped at a table edge, obstacle = something in front, "
+        "tof_error = sensor problem) and sensor error counters. Use it when asked why Nhi "
+        "stopped or to check the sensor ('Nhi kiem tra cam bien'). When reporting, read out "
+        "sensor_read_errors, sensor_auto_fixed and sensor_power_resets as plain numbers.",
         PropertyList(), [this](const PropertyList&) -> ToolResult { return StatusJson(); });
 
     mcp.AddTool(
         "self.bon.calibrate_floor",
-        "Re-measure the table surface under Bon's nose. Use when the user says Bon was moved "
-        "to a new table or Bon keeps stopping for no reason ('Bon do lai mat ban').",
+        "Re-measure the table surface under Nhi's nose. Use when the user says Nhi was moved "
+        "to a new table or Nhi keeps stopping for no reason ('Nhi do lai mat ban').",
         PropertyList(), [this](const PropertyList&) -> ToolResult {
-            if (moving_.load()) return std::unexpected("Stop Bon first.");
-            if (!tof_ok_) return std::unexpected("Distance sensor not working.");
+            if (moving_.load()) return std::unexpected("Stop Nhi first.");
+            std::string why = CheckReady(false);
+            if (!why.empty()) return std::unexpected(why);
             CalibrateFloor();
             if (!floor_found_.load()) {
                 return std::unexpected("Could not see the table surface (sensor reading " +

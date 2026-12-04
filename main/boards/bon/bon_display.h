@@ -33,6 +33,7 @@ private:
         int top_lid = 0;        // mi tren che xuong bao nhieu px (buon ngu, ngau)
         bool smile = false;     // mat cuoi (hinh vong cung)
         int brow = 0;           // 0 khong, 1 buon (khoe ngoai rui xuong), 2 gian (khoe trong)
+        bool blush = false;     // ma hong (3 gach cheo duoi mat) khi duoc xoa dau / ngai
     };
 
     struct EyeObjs {
@@ -41,6 +42,8 @@ private:
         lv_obj_t* smile = nullptr;
         lv_obj_t* brow[3] = {nullptr, nullptr, nullptr};
         lv_point_precise_t pts[3][2];
+        lv_obj_t* blush[3] = {nullptr, nullptr, nullptr};
+        lv_point_precise_t blush_pts[3][2];
     };
 
     lv_obj_t* face_ = nullptr;

@@ -3,6 +3,8 @@
 #include <esp_random.h>
 #include <esp_log.h>
 
+#include <algorithm>
+
 #define TAG "BonDisplay"
 
 namespace {
@@ -58,6 +60,14 @@ void BonDisplay::CreateEye(int i) {
         lv_obj_set_style_line_opa(o.brow[k], LV_OPA_COVER, 0);
         lv_obj_set_pos(o.brow[k], 0, 0);
         lv_obj_add_flag(o.brow[k], LV_OBJ_FLAG_HIDDEN);
+
+        o.blush[k] = lv_line_create(face_);
+        lv_obj_remove_style_all(o.blush[k]);
+        lv_obj_set_style_line_width(o.blush[k], 2, 0);
+        lv_obj_set_style_line_color(o.blush[k], Lit(), 0);
+        lv_obj_set_style_line_opa(o.blush[k], LV_OPA_COVER, 0);
+        lv_obj_set_pos(o.blush[k], 0, 0);
+        lv_obj_add_flag(o.blush[k], LV_OBJ_FLAG_HIDDEN);
     }
 }
 
@@ -70,6 +80,7 @@ void BonDisplay::ShapeFor(const std::string& e) {
         e == "delicious" || e == "kissy" || e == "confident" || e == "relaxed") {
         L.smile = R.smile = true;               // mat cuoi ^ ^
         if (e == "laughing" || e == "funny") { L.w = R.w = 30; }
+        if (e == "loving" || e == "kissy") { L.blush = R.blush = true; }   // duoc xoa dau: ma hong
     } else if (e == "sad" || e == "crying") {
         L.brow = R.brow = 1;                    // khoe mat rui xuong
         L.dy = R.dy = 3;
@@ -94,6 +105,7 @@ void BonDisplay::ShapeFor(const std::string& e) {
     } else if (e == "embarrassed") {
         L.w = R.w = 22; L.h = R.h = 24;         // ngai, nhin xuong
         L.dy = R.dy = 6; L.dx = 4; R.dx = -4;
+        L.blush = R.blush = true;
     } else if (e == "silly") {
         L.w = 30; L.h = 32; R.w = 18; R.h = 18;
         L.radius = R.radius = LV_RADIUS_CIRCLE;
@@ -152,6 +164,21 @@ void BonDisplay::Draw() {
                 lv_obj_remove_flag(o.brow[k], LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(o.brow[k], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+
+        // Ma hong "///" ngay duoi mat, lech ra phia ngoai
+        for (int k = 0; k < 3; k++) {
+            if (details && s.blush) {
+                int cx = kEyeCx[i] + (i == 0 ? -8 : 8) + s.dx;
+                int bx = cx - 7 + k * 6;
+                int by = std::min(kFaceH - 2, kEyeCy + 15 + s.dy);
+                o.blush_pts[k][0] = {(lv_value_precise_t)bx, (lv_value_precise_t)by};
+                o.blush_pts[k][1] = {(lv_value_precise_t)(bx + 3), (lv_value_precise_t)(by - 5)};
+                lv_line_set_points(o.blush[k], o.blush_pts[k], 2);
+                lv_obj_remove_flag(o.blush[k], LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(o.blush[k], LV_OBJ_FLAG_HIDDEN);
             }
         }
     }

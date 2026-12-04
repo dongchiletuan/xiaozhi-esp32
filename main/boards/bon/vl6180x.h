@@ -14,16 +14,22 @@ class Vl6180x {
 public:
     enum Result { kOk, kNoTarget, kError };
 
+    // Goi lai duoc nhieu lan (vd. sau khi cam bien bi sut dien va tu khoi dong lai)
     bool Init(i2c_master_bus_handle_t bus) {
-        i2c_device_config_t cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x29,
-            .scl_speed_hz = 400 * 1000,
-            .scl_wait_us = 0,
-            .flags = { .disable_ack_check = 0 },
-        };
-        if (i2c_master_bus_add_device(bus, &cfg, &dev_) != ESP_OK) {
-            return false;
+        if (dev_ == nullptr) {
+            i2c_device_config_t cfg = {
+                .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+                .device_address = 0x29,
+                // 100 kHz (OLED van chay 400 kHz): day dupont dai + nhieu dong co
+                // thi toc do thap doc on dinh hon nhieu
+                .scl_speed_hz = 100 * 1000,
+                .scl_wait_us = 0,
+                .flags = { .disable_ack_check = 0 },
+            };
+            if (i2c_master_bus_add_device(bus, &cfg, &dev_) != ESP_OK) {
+                dev_ = nullptr;
+                return false;
+            }
         }
         uint8_t id = 0;
         if (!Read8(0x000, id) || id != 0xB4) {
@@ -44,6 +50,10 @@ public:
             {0x0011, 0x10}, {0x010a, 0x30}, {0x003f, 0x46}, {0x0031, 0xFF},
             {0x0041, 0x63}, {0x002e, 0x01}, {0x001b, 0x09}, {0x003e, 0x31},
             {0x0014, 0x24},
+            // SYSRANGE__MAX_CONVERGENCE_TIME = 30 ms (mac dinh 49 ms). Khi phia truoc
+            // la khoang trong (mep ban) cam bien phai cho het thoi gian nay moi bao
+            // "khong co vat" -> rut ngan de vong lap phan ung nhanh hon.
+            {0x001c, 30},
             // SYSTEM__FRESH_OUT_OF_RESET = 0
             {0x0016, 0x00},
         };
@@ -55,7 +65,13 @@ public:
         return true;
     }
 
-    // Do 1 lan (mat ~10-15 ms). mm chi co nghia khi tra ve kOk.
+    // Cam bien vua bi khoi dong lai (sut dien) -> cai dat da mat, can Init lai
+    bool WasReset() {
+        uint8_t v = 0;
+        return Read8(0x016, v) && v == 0x01;   // SYSTEM__FRESH_OUT_OF_RESET
+    }
+
+    // Do 1 lan (mat ~10-40 ms). mm chi co nghia khi tra ve kOk.
     Result Measure(int& mm) {
         uint8_t v = 0;
         // Cho cam bien san sang
@@ -78,16 +94,18 @@ private:
 
     bool Write8(uint16_t reg, uint8_t val) {
         uint8_t buf[3] = {(uint8_t)(reg >> 8), (uint8_t)(reg & 0xFF), val};
-        return i2c_master_transmit(dev_, buf, 3, 50) == ESP_OK;
+        return i2c_master_transmit(dev_, buf, 3, 100) == ESP_OK;
     }
 
     bool Read8(uint16_t reg, uint8_t& val) {
         uint8_t r[2] = {(uint8_t)(reg >> 8), (uint8_t)(reg & 0xFF)};
-        return i2c_master_transmit_receive(dev_, r, 2, &val, 1, 50) == ESP_OK;
+        return i2c_master_transmit_receive(dev_, r, 2, &val, 1, 100) == ESP_OK;
     }
 
     bool WaitBit(uint16_t reg, uint8_t mask, uint8_t want) {
-        int64_t han = esp_timer_get_time() + 60000;   // toi da 60 ms
+        // Toi da 150 ms: phai cho ca thoi gian do (toi 30 ms + loc 7 ms) va luc
+        // man hinh OLED dang chiem day I2C de ve hinh
+        int64_t han = esp_timer_get_time() + 150000;
         while (true) {
             uint8_t v = 0;
             if (!Read8(reg, v)) return false;

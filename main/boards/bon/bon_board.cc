@@ -1,4 +1,4 @@
-// ===== Board "bon": robot Bon cua gia dinh anh Tuan =====
+// ===== Board "bon": robot Nhi (truoc day ten Bon) cua gia dinh anh Tuan =====
 // Giong bread-compact-wifi-128x64, them:
 //   - Cam bien cham TTP223 o GPIO17
 //   - 2 banh xe (TC1508A, GPIO10-13) dieu khien bang giong noi
@@ -16,6 +16,7 @@
 #include "bon_display.h"
 
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <driver/i2c_master.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
@@ -32,6 +33,49 @@ private:
     Button touch_button_;
     BonRobot* robot_ = nullptr;
     BonDisplay* face_display_ = nullptr;   // null neu man hinh khong khoi dong duoc
+
+    // ---- Xoa dau ----
+    // Xoa dau tren cam bien TTP223 = giu tay >= 0,6 giay HOAC vuot nhieu cai lien tiep.
+    // Cham 1 cai roi bo tay = bat/tat tro chuyen (doi 0,45 giay de chac khong phai vuot tiep).
+    esp_timer_handle_t tap_timer_ = nullptr;
+    int64_t last_press_ms_ = 0;
+    int strokes_ = 0;               // so lan cham trong 1 lan vuot
+    int64_t last_pat_ms_ = -100000;
+    int64_t last_pat_talk_ms_ = -100000;
+
+    static int64_t NowMs() { return esp_timer_get_time() / 1000; }
+
+    void OnTapTimer() {
+        // Het 0,45 giay ma khong cham them: day la cham 1 cai -> bat/tat tro chuyen
+        if (strokes_ == 1 && NowMs() - last_pat_ms_ > 1500) {
+            Application::GetInstance().ToggleChatState();
+        }
+        strokes_ = 0;
+    }
+
+    void HeadPat() {
+        int64_t now = NowMs();
+        if (now - last_pat_ms_ < 1500) return;      // dang vui roi, khong lap lai
+        last_pat_ms_ = now;
+        strokes_ = 0;
+        esp_timer_stop(tap_timer_);
+        ESP_LOGI(TAG, "Duoc xoa dau!");
+
+        auto& app = Application::GetInstance();
+        // 1. Mat ngay lap tuc: mat cuoi + ma hong 3 giay roi ve lai binh thuong
+        app.Schedule([this]() {
+            if (face_display_) face_display_->ShowExpression("loving", 3000);
+            else if (display_) display_->SetEmotion("loving");
+        });
+        // 2. Lac lu nhe nhu em be duoc khen (chi khi dang dung yen tren ban)
+        if (robot_) robot_->HappyWiggle();
+        // 3. Noi mot cau vui (AI tu nghi theo tinh cach Nhi). Toi da 1 lan / 20 giay
+        //    va chi khi Nhi dang ranh, de khong cat ngang luc Nhi dang noi / dang nghe.
+        if (app.GetDeviceState() == kDeviceStateIdle && now - last_pat_talk_ms_ > 20000) {
+            last_pat_talk_ms_ = now;
+            app.WakeWordInvoke("Nhi ơi, có người đang xoa đầu Nhi đấy");
+        }
+    }
 
     void InitializeI2c() {
         i2c_master_bus_config_t bus_config = {
@@ -99,31 +143,39 @@ private:
             app.ToggleChatState();
         });
 
-        // Cham vao Bon: luon dung banh xe truoc (an toan cho be)
+        esp_timer_create_args_t targs = {};
+        targs.callback = [](void* arg) { static_cast<BonBoard*>(arg)->OnTapTimer(); };
+        targs.arg = this;
+        targs.name = "tap_timer";
+        ESP_ERROR_CHECK(esp_timer_create(&targs, &tap_timer_));
+
+        // Cham vao Nhi: luon dung banh xe truoc (an toan cho be)
         touch_button_.OnPressDown([this]() {
             if (robot_ && robot_->IsMoving()) {
                 robot_->Stop();
             }
+            int64_t now = NowMs();
+            strokes_ = (now - last_press_ms_ < 700) ? strokes_ + 1 : 1;
+            last_press_ms_ = now;
+            esp_timer_stop(tap_timer_);
+            if (strokes_ >= 2) HeadPat();     // vuot 2 cai lien = xoa dau
         });
-        // Cham nhanh 1 cai: bat dau / ket thuc tro chuyen (giong nut BOOT)
+        // Bo tay sau 1 lan cham ngan: cho xem co vuot tiep khong
         touch_button_.OnClick([this]() {
-            Application::GetInstance().ToggleChatState();
-        });
-        // Giu tay tren dau Bon ~1 giay ("xoa dau"): Bon vui ve len tieng
-        touch_button_.OnLongPress([this]() {
-            auto& app = Application::GetInstance();
-            if (display_) display_->SetEmotion("loving");
-            if (app.GetDeviceState() == kDeviceStateIdle) {
-                app.WakeWordInvoke("Bon ơi, mình đang xoa đầu Bon đó");
+            if (strokes_ == 1) {
+                esp_timer_stop(tap_timer_);
+                esp_timer_start_once(tap_timer_, 450 * 1000);
             }
         });
+        // Giu tay tren dau Nhi 0,6 giay = xoa dau
+        touch_button_.OnLongPress([this]() { HeadPat(); });
     }
 
-    // Lenh giong noi: "Bon nhay mat di", "Bon chop mat", "Bon lam mat buon"...
+    // Lenh giong noi: "Nhi nhay mat di", "Nhi chop mat", "Nhi lam mat buon"...
     void InitializeFaceTool() {
         McpServer::GetInstance().AddTool(
             "self.bon.make_face",
-            "Make a facial expression with Bon's eyes on its screen. Use when the user asks Bon "
+            "Make a facial expression with Nhi's eyes on her screen. Use when the user asks Nhi "
             "to make a face, e.g. 'nhay mat' (winking), 'chop mat' (blink), 'cuoi' (happy), "
             "'cuoi to' (laughing), 'lam mat buon' (sad), 'khoc' (crying), 'gian' (angry), "
             "'ngac nhien' (surprised), 'hoang hot' (shocked), 'buon ngu' (sleepy), "
@@ -148,7 +200,7 @@ private:
 public:
     BonBoard() :
         boot_button_(BOOT_BUTTON_GPIO),
-        touch_button_(TOUCH_GPIO, true, 1000, 0) {   // TTP223: cham = muc CAO
+        touch_button_(TOUCH_GPIO, true, 600, 0) {   // TTP223: cham = muc CAO, giu 0,6 s = xoa dau
         InitializeI2c();
         InitializeSsd1306Display();
         InitializeButtons();
