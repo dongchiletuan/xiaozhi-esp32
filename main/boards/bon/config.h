@@ -49,6 +49,9 @@
 // => 1 vong ~ 2950 ms o toc do 85%
 #define TURN_SPEED             85
 #define TURN_MS_PER_360        2950   // thoi gian xoay 1 vong o TURN_SPEED
+// Moi lan xoay mat ~0,2 giay tang toc tu tu (khoi dong mem) nen bi thieu goc.
+// Anh Tuan do 05/12: quay 1 vong thieu ~10-20 do -> cong them thoi gian bu.
+#define TURN_RAMP_COMP_MS      120
 
 // Cam bien ToF goc 45 do duoi mui: mat ban ~22-25 mm
 #define TOF_DEFAULT_BASELINE_MM  23   // dung khi luc khoi dong khong do duoc mat ban

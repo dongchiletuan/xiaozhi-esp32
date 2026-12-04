@@ -458,7 +458,7 @@ void BonRobot::RegisterTools() {
             else return std::unexpected("direction must be left or right");
             std::string why = CheckReady(true);
             if (!why.empty()) return std::unexpected(why);
-            int ms = deg * TURN_MS_PER_360 / 360;
+            int ms = deg * TURN_MS_PER_360 / 360 + TURN_RAMP_COMP_MS;
             SetPlan({{dir, TURN_SPEED, ms}});
             return std::string("{\"started\": true, \"degrees\": ") + std::to_string(deg) +
                    ", \"seconds\": " + std::to_string((ms + 500) / 1000) + "}";
@@ -477,10 +477,14 @@ void BonRobot::RegisterTools() {
         PropertyList(), [this](const PropertyList&) -> ToolResult {
             std::string why = CheckReady(true);
             if (!why.empty()) return std::unexpected(why);
+            // Moi buoc sang trai deu co 1 buoc sang phai dai bang -> nhay xong Nhi
+            // quay ve dung huong cu. Doan giua la xoay tron 1 vong (360 do).
             int s = TURN_SPEED;
-            SetPlan({{kLeft, s, 600},  {kRight, s, 600}, {kLeft, s, 600},  {kRight, s, 600},
+            int wig = 600;                                    // lac ~70 do
+            int spin = TURN_MS_PER_360 + TURN_RAMP_COMP_MS;   // tron 1 vong
+            SetPlan({{kLeft, s, wig},  {kRight, s, wig}, {kRight, s, wig}, {kLeft, s, wig},
                      {kForward, MOTOR_DEFAULT_SPEED, 400}, {kBackward, MOTOR_DEFAULT_SPEED, 400},
-                     {kLeft, s, 1500}, {kRight, s, 600}, {kLeft, s, 600}});
+                     {kLeft, s, spin}, {kRight, s, wig}, {kLeft, s, wig}});
             return true;
         });
 
