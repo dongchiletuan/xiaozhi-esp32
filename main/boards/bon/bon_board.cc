@@ -5,6 +5,7 @@
 //   - Cam bien ToF chong roi mep ban (chung I2C voi OLED)
 #include "wifi_board.h"
 #include "codecs/no_audio_codec.h"
+#include "lg_tv.h"
 #include "display/oled_display.h"
 #include "application.h"
 #include "button.h"
@@ -153,6 +154,8 @@ public:
         InitializeButtons();
         robot_ = new BonRobot(i2c_bus_);
         InitializeFaceTool();
+        static LgTv tv;
+        tv.RegisterTools();
     }
 
     virtual Led* GetLed() override {

@@ -11,7 +11,9 @@
                 "CONFIG_SR_MN_CN_MULTINET7_QUANT=y",
                 "CONFIG_CUSTOM_WAKE_WORD=\"a lou ni\"",
                 "CONFIG_CUSTOM_WAKE_WORD_DISPLAY=\"Alo Nhi\"",
-                "CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=20"
+                "CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=20",
+                "CONFIG_ESP_TLS_INSECURE=y",
+                "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y"
             ]
         }
     ]
