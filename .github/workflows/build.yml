@@ -60,6 +60,11 @@ jobs:
             git ls-files > "$CHANGED_FILE"
           fi
 
+          # claude/* branches only need the Bon board.
+          if [[ "$GITHUB_REF" == refs/heads/claude/* ]]; then
+            echo "main/boards/bon/config.json" > "$CHANGED_FILE"
+          fi
+
           cat "$CHANGED_FILE"
 
           # Keep the full manual matrix out of environment variables.

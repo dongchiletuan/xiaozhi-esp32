@@ -182,6 +182,16 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
         }
     }
     afe_config->agc_init = false;
+#if CONFIG_BOARD_TYPE_BON
+    // Bon: INMP441 mic, no echo reference. Enable WebRTC noise suppression
+    // and automatic gain so quiet or distant voices reach the server cleaner.
+    afe_config->ns_init = true;
+    afe_config->afe_ns_mode = AFE_NS_MODE_WEBRTC;
+    afe_config->agc_init = true;
+    afe_config->agc_mode = AFE_AGC_MODE_WEBRTC;
+    afe_config->agc_compression_gain_db = 9;
+    afe_config->agc_target_level_dbfs = 3;
+#endif
     afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
     ESP_LOGI(TAG, "Before AFE create: free=%u min=%u largest=%u",
@@ -192,6 +202,18 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     if (afe_iface_ != nullptr) {
         afe_data_ = afe_iface_->create_from_config(afe_config);
     }
+#if CONFIG_BOARD_TYPE_BON
+    if (afe_data_ == nullptr) {
+        // Fall back to the stock pipeline so the mic keeps working.
+        ESP_LOGW(TAG, "AFE with NS/AGC failed, retrying without them");
+        afe_config->ns_init = false;
+        afe_config->agc_init = false;
+        afe_iface_ = esp_afe_handle_from_config(afe_config);
+        if (afe_iface_ != nullptr) {
+            afe_data_ = afe_iface_->create_from_config(afe_config);
+        }
+    }
+#endif
     afe_config_free(afe_config);
 
     if (afe_iface_ == nullptr || afe_data_ == nullptr) {
