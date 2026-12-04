@@ -173,6 +173,8 @@ class VersionTests(unittest.TestCase):
         for config_path in sorted(
             (ROOT / "main/boards").rglob("config*.json")
         ):
+            if config_path.parent.name == "bon":
+                continue  # Bon sets its custom MultiNet wake word in config.json
             config = json.loads(config_path.read_text(encoding="utf-8"))
             for build_config in config.get("builds", []):
                 for option in build_config.get("sdkconfig_append", []):
@@ -1500,7 +1502,11 @@ class LanguageBuildTests(unittest.TestCase):
                         )
                         validate.assert_any_call([expected.split("=", 1)[0]], "--language")
                         models = [item for item in fragment if item.startswith("CONFIG_SR_WN_")]
-                        if variant["wake_word_supported"]:
+                        if variant["board"] == "bon":
+                            # Bon uses a MultiNet phrase wake word ("Alo Nhi").
+                            self.assertEqual(models, [])
+                            self.assertIn("CONFIG_USE_CUSTOM_WAKE_WORD=y", fragment)
+                        elif variant["wake_word_supported"]:
                             chinese = language in {"zh-CN", "zh-TW"}
                             if target in {"esp32c3", "esp32c5", "esp32c6"}:
                                 model = "WN9S_NIHAOXIAOZHI" if chinese else "WN9S_HIESP"

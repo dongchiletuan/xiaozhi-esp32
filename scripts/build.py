@@ -353,6 +353,14 @@ def _wake_word_sdkconfig_options(
         options.append("CONFIG_WAKE_WORD_DISABLED=y")
         return normalized, options, ["CONFIG_WAKE_WORD_DISABLED"]
 
+    if normalized == "custom":
+        # MultiNet phrase wake word; the board supplies CONFIG_SR_MN_* and
+        # CONFIG_CUSTOM_WAKE_WORD* in its sdkconfig_append.
+        if target not in _AFE_WAKE_WORD_TARGETS:
+            raise ValueError(f"Custom wake word needs an AFE target, not {target}")
+        options.append("CONFIG_USE_CUSTOM_WAKE_WORD=y")
+        return normalized, options, ["CONFIG_USE_CUSTOM_WAKE_WORD"]
+
     if target not in _ESP_WAKE_WORD_TARGETS | _AFE_WAKE_WORD_TARGETS:
         raise ValueError(f"Wake-word selection is not supported for target {target}")
     if not _WAKE_WORD_MODEL_PATTERN.fullmatch(normalized):
@@ -1613,6 +1621,11 @@ def build_board(
         )
         wake_word_supported = _board_supports_wake_word(target, sdkconfig_append)
         requested_wake_word = wake_word
+        if (
+            requested_wake_word is None
+            and _sdkconfig_assignments(sdkconfig_append).get("CONFIG_USE_CUSTOM_WAKE_WORD") == "y"
+        ):
+            requested_wake_word = "custom"
         if requested_wake_word is None:
             requested_wake_word = "disabled"
             if wake_word_supported:
