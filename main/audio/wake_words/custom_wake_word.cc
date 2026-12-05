@@ -93,6 +93,10 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
 #ifdef CONFIG_CUSTOM_WAKE_WORD
         threshold_ = CONFIG_CUSTOM_WAKE_WORD_THRESHOLD / 100.0f;
         commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});
+#if CONFIG_BOARD_TYPE_BON
+        // Nhi: them cach phat am khac cua "Alo Nhi" (giong mien Trung, noi nhanh)
+        commands_.push_back({"a luo ni", CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});
+#endif
 #endif
     } else {
         models_ = models_list;
