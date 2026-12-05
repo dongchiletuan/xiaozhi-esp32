@@ -190,7 +190,7 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     afe_config->agc_init = true;
     afe_config->agc_mode = AFE_AGC_MODE_WEBRTC;
     afe_config->agc_compression_gain_db = 15;   // 05/12: goi tu xa >50 cm khong an -> tang gain
-    afe_config->agc_target_level_dbfs = 3;
+    afe_config->agc_target_level_dbfs = 9;   // 05/12: -3 dBFS lam tieng bi re (cham dinh) -> -9 dBFS
 #endif
     afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
