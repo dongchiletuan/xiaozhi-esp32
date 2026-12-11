@@ -12,6 +12,7 @@
 #include "config.h"
 #include "led/single_led.h"
 #include "mcp_server.h"
+#include "settings.h"
 #include "bon_robot.h"
 #include "bon_display.h"
 
@@ -44,6 +45,25 @@ private:
     int64_t last_pat_talk_ms_ = -100000;
 
     static int64_t NowMs() { return esp_timer_get_time() / 1000; }
+
+    // ---- Che do "bam de noi" (cho noi on ao: quan cafe, tiec...) ----
+    // Bat: giu tay tren dau Nhi trong luc noi, bo tay ra la Nhi tra loi.
+    // Nhi chi nghe dung khoang anh dang cham -> khong bi tieng on xung quanh lam roi.
+    // Luu trong bo nho, tat may bat lai van giu.
+    bool ptt_mode_ = false;
+    bool ptt_talking_ = false;
+
+    void SetPttMode(bool on, bool announce) {
+        ptt_mode_ = on;
+        Settings st("bon", true);
+        st.SetBool("ptt", on);
+        ESP_LOGI(TAG, "Che do bam de noi: %s", on ? "BAT" : "TAT");
+        if (announce && display_) {
+            Application::GetInstance().Schedule([this, on]() {
+                display_->ShowNotification(on ? "Giu dau Nhi de noi" : "Goi Alo Nhi de noi", 4000);
+            });
+        }
+    }
 
     void OnTapTimer() {
         // Het 0,45 giay ma khong cham them: day la cham 1 cai -> bat/tat tro chuyen
@@ -134,6 +154,8 @@ private:
     }
 
     void InitializeButtons() {
+        // Giu nut BOOT 2 giay: bat/tat che do bam de noi (khi khong goi duoc bang giong)
+        boot_button_.OnLongPress([this]() { SetPttMode(!ptt_mode_, true); });
         boot_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateStarting) {
@@ -154,6 +176,11 @@ private:
             if (robot_ && robot_->IsMoving()) {
                 robot_->Stop();
             }
+            if (ptt_mode_) {                  // bam de noi: bat dau nghe ngay
+                ptt_talking_ = true;
+                Application::GetInstance().StartListening();
+                return;
+            }
             int64_t now = NowMs();
             strokes_ = (now - last_press_ms_ < 700) ? strokes_ + 1 : 1;
             last_press_ms_ = now;
@@ -161,17 +188,44 @@ private:
             if (strokes_ >= 2) HeadPat();     // vuot 2 cai lien = xoa dau
         });
         // Bo tay sau 1 lan cham ngan: cho xem co vuot tiep khong
+        touch_button_.OnPressUp([this]() {
+            if (ptt_talking_) {               // bo tay ra: gui cau noi di, Nhi tra loi
+                ptt_talking_ = false;
+                Application::GetInstance().StopListening();
+            }
+        });
         touch_button_.OnClick([this]() {
+            if (ptt_mode_) return;
             if (strokes_ == 1) {
                 esp_timer_stop(tap_timer_);
                 esp_timer_start_once(tap_timer_, 450 * 1000);
             }
         });
         // Giu tay tren dau Nhi 0,6 giay = xoa dau
-        touch_button_.OnLongPress([this]() { HeadPat(); });
+        touch_button_.OnLongPress([this]() {
+            if (!ptt_mode_) HeadPat();
+        });
     }
 
     // Lenh giong noi: "Nhi nhay mat di", "Nhi chop mat", "Nhi lam mat buon"...
+    void InitializePttTool() {
+        Settings st("bon", false);
+        ptt_mode_ = st.GetBool("ptt", false);
+        McpServer::GetInstance().AddTool(
+            "self.bon.set_noisy_mode",
+            "Turn Nhi's push-to-talk 'noisy place' mode on or off. Use when the user says it is "
+            "noisy or they are going out ('che do on ao', 'che do quan cafe', 'bam de noi', "
+            "'Nhi nghe kem qua') -> enabled=true; 'tat che do on ao', 've nha roi' -> false. "
+            "When on, the user holds a hand on Nhi's head while speaking and lets go when done "
+            "(head pats are paused). Tell the user that in one short sentence.\n"
+            "enabled: true | false",
+            PropertyList({Property("enabled", kPropertyTypeBoolean)}),
+            [this](const PropertyList& p) -> ToolResult {
+                SetPttMode(p["enabled"].value<bool>(), true);
+                return std::string("{\"noisy_mode\": ") + (ptt_mode_ ? "true" : "false") + "}";
+            });
+    }
+
     void InitializeFaceTool() {
         McpServer::GetInstance().AddTool(
             "self.bon.make_face",
@@ -199,13 +253,14 @@ private:
 
 public:
     BonBoard() :
-        boot_button_(BOOT_BUTTON_GPIO),
+        boot_button_(BOOT_BUTTON_GPIO, false, 2000, 0),
         touch_button_(TOUCH_GPIO, true, 600, 0) {   // TTP223: cham = muc CAO, giu 0,6 s = xoa dau
         InitializeI2c();
         InitializeSsd1306Display();
         InitializeButtons();
         robot_ = new BonRobot(i2c_bus_);
         InitializeFaceTool();
+        InitializePttTool();
         static LgTv tv;
         tv.RegisterTools();
     }
