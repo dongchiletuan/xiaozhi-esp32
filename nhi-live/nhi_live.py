@@ -13,6 +13,7 @@ Bien moi truong (dat trong docker-compose.yml / gemini.env):
   GEMINI_FALLBACK     model du phong, mac dinh gemini-4-live
   GEMINI_VOICE        giong, mac dinh Achernar
   GEMINI_LANGUAGE_CODE  ma ngon ngu cho giong (de trong nhu AI Studio)
+  GEMINI_THINKING     muc suy nghi: de trong (mac dinh), MINIMAL, LOW, MEDIUM, HIGH
   NHI_VOICE_STYLE     loi dan them ve cach doc (de trong = giong goc)
   NHI_PORT            cong WebSocket, mac dinh 8001
   NHI_DATA            thu muc chua nhi-persona.txt, bon-prompt.txt, .tuya.json
@@ -40,6 +41,7 @@ MODEL = os.environ.get("GEMINI_MODEL", "gemini-live-1")
 FALLBACK_MODEL = os.environ.get("GEMINI_FALLBACK", "gemini-4-live")
 VOICE = os.environ.get("GEMINI_VOICE", "Achernar")
 LANGUAGE_CODE = os.environ.get("GEMINI_LANGUAGE_CODE", "")   # de trong giong AI Studio; "vi-VN" doi sang giong khac
+THINKING = os.environ.get("GEMINI_THINKING", "").upper()     # de trong = mac dinh cua model; MINIMAL/LOW/MEDIUM/HIGH
 VOICE_STYLE = os.environ.get("NHI_VOICE_STYLE", "")          # loi dan cach doc, de trong = giong goc cua Gemini
 PORT = int(os.environ.get("NHI_PORT", "8001"))
 DATA = os.environ.get("NHI_DATA", "/app/data")
@@ -138,7 +140,6 @@ def build_config(device_tools, manual_vad, resume_handle, minimal):
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE)),
             language_code=LANGUAGE_CODE or None),
-        thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
         realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=vad),
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
@@ -146,6 +147,8 @@ def build_config(device_tools, manual_vad, resume_handle, minimal):
         context_window_compression=types.ContextWindowCompressionConfig(
             trigger_tokens=20000, sliding_window=types.SlidingWindow(target_tokens=8000)),
     )
+    if THINKING:
+        cfg["thinking_config"] = types.ThinkingConfig(thinking_level=THINKING)
     if not minimal:
         # Goi y tieng Viet + tu hay dung cho phan nghe. Neu model khong nhan, ta tu thu lai ban gon.
         cfg["input_audio_transcription"] = types.AudioTranscriptionConfig(
