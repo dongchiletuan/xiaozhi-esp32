@@ -578,7 +578,10 @@ def make_client():
     if MOCK:
         return MockClient()
     from google import genai
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    from google.genai import types
+    # Live API chi co o v1beta (v1 tra ve 404), thu vien mac dinh lai la v1.
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                        http_options=types.HttpOptions(api_version=os.environ.get("GEMINI_API_VERSION", "v1beta")))
 
 
 class MockClient:
