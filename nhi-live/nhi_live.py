@@ -356,10 +356,13 @@ class NhiSession:
                     self.pending_text.clear()
                     rx = asyncio.create_task(self.gemini_receive(s))
                     rc = asyncio.create_task(self.reconnect.wait())
-                    done, _ = await asyncio.wait({rx, rc}, return_when=asyncio.FIRST_COMPLETED)
-                    for t in (rx, rc):
-                        t.cancel()
-                    if rx in done and rx.exception():
+                    try:
+                        await asyncio.wait({rx, rc}, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        for t in (rx, rc):
+                            t.cancel()
+                        await asyncio.gather(rx, rc, return_exceptions=True)
+                    if not rx.cancelled() and rx.exception() and not self.closed:
                         raise rx.exception()
             except asyncio.CancelledError:
                 raise
