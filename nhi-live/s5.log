@@ -1,0 +1,14 @@
+16:17:17 INFO Nhi-Live nghe o cong 8001, model gemini-live-1 (du phong gemini-4-live), giong Achernar [GEMINI GIA]
+16:17:18 INFO server listening on 0.0.0.0:8001
+16:17:19 INFO connection open
+16:17:19 INFO Ket noi moi tu ('127.0.0.1', 50272) (Device-Id aa:bb:cc:dd:ee:ff)
+16:17:19 INFO Robot da ket noi (session 54c31305)
+16:17:19 INFO Robot co 2 cong cu: self.bon.dance, self.tv.turn_on
+16:17:21 INFO Da noi Gemini gemini-live-1 (day du, nghe tu dong) sau 0.00 s
+16:17:23 INFO Nguoi noi: xin chào Nhi (giả lập)
+16:17:23 INFO Gemini goi cong cu self_bon_dance {}
+16:17:23 INFO   -> {'output': 'true'}
+16:17:23 INFO Nhi bat dau noi sau 0.01 s ke tu chu cuoi nghe duoc
+16:17:23 INFO Nhi: Dạ, Nhi nghe rồi ạ.
+16:17:24 INFO connection closed
+16:17:24 INFO Robot ngat ket noi (session 54c31305), tong token ~0

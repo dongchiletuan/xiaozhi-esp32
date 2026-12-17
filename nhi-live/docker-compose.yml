@@ -1,0 +1,16 @@
+# Nhi-Live chay canh xiaozhi-server, dung chung thu muc data (tinh cach, luat, khoa Tuya).
+services:
+  nhi-live:
+    build: .
+    container_name: nhi-live
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    env_file: gemini.env            # GEMINI_API_KEY=... (khong dua len GitHub)
+    environment:
+      GEMINI_MODEL: gemini-live-1
+      GEMINI_FALLBACK: gemini-4-live
+      GEMINI_VOICE: Achernar
+      NHI_IDLE_SECONDS: "40"
+    volumes:
+      - ../xiaozhi-server/data:/app/data:ro

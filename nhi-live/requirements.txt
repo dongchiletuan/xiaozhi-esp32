@@ -1,0 +1,4 @@
+google-genai==3.11.1
+websockets==17.4
+opuslib==3.0.1
+numpy==2.5.5
