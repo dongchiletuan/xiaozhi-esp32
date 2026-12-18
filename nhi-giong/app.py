@@ -195,21 +195,30 @@ async def register(speaker_id: str = Form(...), file: UploadFile = File(...), au
 
 
 @app.post("/voiceprint/identify")
-async def identify(speaker_ids: str = Form(""), file: UploadFile = File(...), authorization: str = Header(None)):
+async def identify(
+    speaker_ids: str = Form(""),
+    file: UploadFile = File(...),
+    keep: str = Form("1"),  # "0" = khong luu vao danh sach cau gan day (Nhi-Live hoi som giua cau)
+    authorization: str = Header(None),
+):
     check_bearer(authorization)
     t0 = time.time()
     data = await file.read()
     a, sr = read_wav(data)
     e, secs = embed(a, sr)
     ids = [x.strip() for x in speaker_ids.split(",") if x.strip()] or None
+    save = keep != "0"
     if e is None:
-        keep_recent(data, "", 0.0, secs)
-        return {"speaker_id": "", "score": 0.0}
+        if save:
+            keep_recent(data, "", 0.0, secs)
+        return {"speaker_id": "", "score": 0.0, "name": "", "secs": secs}
     res = score_all(e, ids)
     best, sc = (res[0] if res else ("", 0.0))
-    keep_recent(data, best, sc, secs)
-    print(f"[identify] {secs:.1f}s -> {res[:3]} ({(time.time()-t0)*1000:.0f} ms)", flush=True)
-    return {"speaker_id": best, "score": sc}
+    if save:
+        keep_recent(data, best, sc, secs)
+    print(f"[identify] {secs:.1f}s -> {[(i, round(x, 2)) for i, x in res[:3]]} ({(time.time()-t0)*1000:.0f} ms)", flush=True)
+    name = DB[best].get("name", best) if best in DB else ""
+    return {"speaker_id": best, "score": sc, "name": name, "secs": secs}
 
 
 @app.delete("/voiceprint/{speaker_id}")

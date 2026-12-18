@@ -7,7 +7,8 @@ Biết người nói rồi, Nhi sẽ xưng "con" với bố mẹ và "em" với 
 
 - Nhẹ: khoảng 170 MB RAM, không cần MySQL như bản gốc của xiaozhi.
 - Giọng mẫu và các câu Nhi vừa nghe chỉ nằm trên server của mình (thư mục `~/nhi-giong/data`).
-- Chỉ dùng được với "não cũ" (xiaozhi-server, cổng 8000). Nhi-Live (Gemini Live) chưa có.
+- Dùng được với cả não mới **Nhi-Live** (Gemini Live, cổng 8001) và não cũ (xiaozhi-server, cổng 8000).
+  Giọng mẫu dùng chung cho cả hai, dạy một lần là đủ.
 
 ---
 
@@ -29,7 +30,7 @@ Nhìn cột **available** ở dòng **Mem**: cần trên 300. Nếu thấp hơn,
 
 ```
 mkdir -p ~/nhi-giong && cd ~/nhi-giong
-for f in app.py ui.html Dockerfile docker-compose.yml requirements.txt noi_nhi_giong.py HUONG-DAN.md; do
+for f in app.py ui.html Dockerfile docker-compose.yml requirements.txt noi_nhi_giong.py nang_cap_nhi_live.sh HUONG-DAN.md; do
   curl -fsSO https://raw.githubusercontent.com/dongchiletuan/xiaozhi-esp32/claude/project-thread-o46g5x/nhi-giong/$f || echo "LOI tai $f"
 done
 ls
@@ -45,7 +46,22 @@ docker logs --tail 10 nhi-giong
 Thấy dòng `Nhi-Giong dang chay. Khoa: ...` là được. Khóa này chỉ dùng trong server
 nhà mình, nhưng cũng đừng để lộ khi quay video.
 
-## Bước 3. Nối Nhi-Giong vào server của Nhi
+## Bước 3a. Nối Nhi-Giong vào não mới Nhi-Live
+
+```
+bash ~/nhi-giong/nang_cap_nhi_live.sh
+```
+
+Script sao lưu `nhi_live.py` và `docker-compose.yml` cũ, tải `nhi_live.py` mới, thêm 2 dòng
+vào `docker-compose.yml` (các chỉnh sửa trước đây của anh như giọng, Device-Id vẫn giữ nguyên),
+rồi dựng lại Nhi-Live.
+
+Cách Nhi-Live làm: khi một người nói được khoảng 1 giây, Nhi-Live hỏi Nhi-Giong xem là ai.
+Nếu là người khác với lúc trước, nó báo Gemini "[Người đang nói với Nhi lúc này là Anh Kê.]"
+**ngay trong lúc anh Kê còn đang nói**, nên câu trả lời của Nhi đã xưng hô đúng.
+Câu quá ngắn (dưới 1 giây, như "Dạ", "Ừ") thì Nhi coi như vẫn là người vừa nói.
+
+## Bước 3b. Nối Nhi-Giong vào não cũ (nên làm luôn, để đổi não lúc nào cũng được)
 
 ```
 cd ~/xiaozhi-server && python3 ~/nhi-giong/noi_nhi_giong.py
@@ -106,16 +122,30 @@ Không cần khởi động lại gì, giọng mới có hiệu lực ngay.
 
 ## Bước 6. Thử
 
+Xem Nhi-Live nhận ra ai (bấm Ctrl+C để thoát):
+
+```
+docker logs -f nhi-live 2>&1 | grep -E "Giong|Bao Gemini|Nguoi noi|Nhi:"
+```
+
+Dòng `Giong som (1.6 s): Anh Kê 0.60` là Nhi đoán, `Bao Gemini: ...` là lúc Nhi-Live báo cho Gemini.
+Nếu thấy Nhi **trả lời hai lần liền** hoặc **cắt ngang lời** ngay khi có dòng `Bao Gemini`,
+chép đoạn nhật ký gửi Claude. Trong lúc chờ, tắt nhận giọng cho Nhi-Live bằng cách thêm dòng
+`NHI_GIONG_KEY_FILE: /khong-co` vào mục `environment:` của `~/nhi-live/docker-compose.yml`
+rồi chạy `cd ~/nhi-live && docker compose up -d`.
+
 - Bố hỏi: "Nhi ơi, con có biết ai đang nói chuyện với con không?"
 - Rồi anh Kê nói một câu. Nhi phải xưng "em" với anh Kê.
 
 Mở trang, bấm **Tải lại** để xem Nhi đoán từng câu là ai và được bao nhiêu điểm.
 
-**Chỉnh độ khó tính** (dòng `similarity_threshold: 0.5` trong `~/xiaozhi-server/data/.config.yaml`):
+**Chỉnh độ khó tính**: não cũ dùng dòng `similarity_threshold: 0.5` trong `~/xiaozhi-server/data/.config.yaml`.
+Nhi-Live dùng dòng `NHI_GIONG_THRESHOLD: "0.5"` (thêm vào mục `environment:` của `~/nhi-live/docker-compose.yml`,
+rồi `cd ~/nhi-live && docker compose up -d`).
 
 - Nhi gọi **nhầm người**: thêm mẫu cho hai người bị nhầm. Nếu vẫn nhầm thì nâng lên 0.55 hoặc 0.6.
 - Nhi hay **không nhận ra** (xưng "Nhi"): thêm mẫu, hoặc hạ xuống 0.45.
-- Sửa xong thì chạy lại lệnh `docker compose up -d --force-recreate xiaozhi-esp32-server`.
+- Sửa xong não cũ thì chạy lại lệnh `docker compose up -d --force-recreate xiaozhi-esp32-server`.
 
 Lưu ý: hai anh em giọng còn trẻ con và giống nhau, nên có thể cần nhiều mẫu hơn bố mẹ.
 Giọng các con thay đổi theo tuổi, vài tháng một lần nên thêm vài mẫu mới.
