@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nhi nhớ giọng cả nhà</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#fff8f3;color:#2b2b2b}
+  header{background:#ff8a65;color:#fff;padding:14px 18px;font-size:20px;font-weight:600}
+  main{max-width:900px;margin:0 auto;padding:12px}
+  section{background:#fff;border-radius:12px;padding:14px;margin:12px 0;box-shadow:0 1px 4px #0001}
+  h2{font-size:17px;margin:0 0 8px}
+  .hint{color:#666;font-size:14px;margin:4px 0 10px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td{padding:6px 4px;border-top:1px solid #eee;vertical-align:middle}
+  audio{height:32px;max-width:220px}
+  button{background:#ff7043;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-size:14px;cursor:pointer}
+  button.gray{background:#90a4ae}
+  button:disabled{opacity:.5}
+  select{padding:6px;font-size:14px;border-radius:6px}
+  .tag{display:inline-block;padding:2px 8px;border-radius:10px;background:#eceff1;font-size:13px}
+  .ok{background:#c8e6c9}.low{background:#ffe0b2}
+  #msg{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:10px;display:none}
+  .rec{background:#e53935}
+</style>
+</head>
+<body>
+<header>Nhi nhớ giọng cả nhà</header>
+<main>
+  <section>
+    <h2>1. Những câu Nhi vừa nghe</h2>
+    <div class="hint">Nói chuyện với Nhi như bình thường (mỗi người vài câu dài một chút). Các câu sẽ hiện ở đây.
+      Bấm nghe lại, chọn đúng người rồi bấm <b>Ghi nhớ</b>. Mỗi người nên có 4 đến 6 câu.
+      Cột "Nhi đoán" cho biết hiện Nhi nghĩ đó là ai (điểm càng cao càng chắc).</div>
+    <button onclick="load()">Tải lại</button>
+    <button class="gray" onclick="rescore()">Chấm lại các câu theo giọng mới</button>
+    <table id="recent"></table>
+  </section>
+
+  <section>
+    <h2>2. Giọng đã ghi nhớ</h2>
+    <table id="spk"></table>
+  </section>
+
+  <section>
+    <h2>3. Ghi âm trên máy tính hoặc tải file lên (cách phụ)</h2>
+    <div class="hint">Giọng thu qua micro của Nhi cho kết quả tốt hơn, nên ưu tiên mục 1. Mục này dùng khi muốn thử nhanh.</div>
+    Người nói: <select id="who2"></select>
+    <button id="recbtn" onclick="toggleRec()">Bắt đầu ghi âm</button>
+    <input type="file" id="file" accept="audio/*">
+    <div style="margin-top:8px">
+      <button onclick="useClip('enroll')">Ghi nhớ đoạn này</button>
+      <button class="gray" onclick="useClip('test')">Chỉ thử xem Nhi đoán ai</button>
+      <span id="cliplen"></span>
+    </div>
+    <div id="testres" class="hint"></div>
+  </section>
+</main>
+<div id="msg"></div>
+<script>
+const KEY = new URLSearchParams(location.search).get('key');
+const BASE = '/voiceprint/api';
+const FAMILY = [
+  ['bo','Bố Tuấn'],['me','Mẹ Quỳnh'],['anh_ke','Anh Kê'],['anh_ngo','Anh Ngô']
+];
+let names = Object.fromEntries(FAMILY);
+let clipWav = null;
+
+function toast(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',3500)}
+function opts(){return FAMILY.map(([id,n])=>`<option value="${id}">${n}</option>`).join('')}
+async function api(path, form){
+  const r = await fetch(`${BASE}/${path}?key=${KEY}`, form?{method:'POST',body:form}:{});
+  const j = await r.json().catch(()=>({detail:'Lỗi'}));
+  if(!r.ok) throw new Error(j.detail||'Lỗi');
+  return j;
+}
+function tag(guess,score){
+  if(!guess) return '<span class="tag">chưa biết</span>';
+  const n = names[guess]||guess;
+  return `<span class="tag ${score>=0.5?'ok':'low'}">${n} · ${score.toFixed(2)}</span>`;
+}
+async function load(){
+  const s = await api('state');
+  s.speakers.forEach(x=>names[x.id]=x.name);
+  document.getElementById('recent').innerHTML = '<tr><td>Lúc</td><td>Dài</td><td>Nghe lại</td><td>Nhi đoán</td><td>Đây là giọng của</td></tr>' +
+    s.recent.map(r=>{
+      const t = r.file.slice(9,11)+':'+r.file.slice(11,13)+':'+r.file.slice(13,15);
+      return `<tr><td>${t}</td><td>${r.secs??''}s</td>
+      <td><audio controls preload="none" src="${BASE}/audio/recent/${r.file}?key=${KEY}"></audio></td>
+      <td>${tag(r.guess,r.score||0)}</td>
+      <td>${(r.secs||0)<0.8?'<span class="hint">câu quá ngắn</span>':`<select id="w_${r.file}">${opts()}</select> <button onclick="enrollRecent('${r.file}')">Ghi nhớ</button>`}</td></tr>`}).join('');
+  document.getElementById('spk').innerHTML = s.speakers.length ? s.speakers.map(x=>
+    `<tr><td><b>${x.name}</b><br><span class="hint">${x.samples.length} mẫu</span></td><td>`+
+    x.samples.map(m=>`<div><audio controls preload="none" src="${BASE}/audio/enrolled/${m.file}?key=${KEY}&spk=${x.id}"></audio> ${m.secs}s
+      <button class="gray" onclick="delSample('${x.id}',${m.i})">Xoá</button></div>`).join('')+'</td></tr>').join('')
+    : '<tr><td>Chưa có giọng nào.</td></tr>';
+}
+async function enrollRecent(file){
+  const id = document.getElementById('w_'+file).value;
+  const f = new FormData(); f.append('speaker_id',id); f.append('name',names[id]); f.append('recent',file);
+  try{ toast((await api('enroll',f)).msg); load(); }catch(e){toast(e.message)}
+}
+async function delSample(id,i){
+  if(!confirm('Xoá mẫu này?')) return;
+  const f = new FormData(); f.append('speaker_id',id); f.append('i',i);
+  await api('delete_sample',f); load();
+}
+async function rescore(){ toast('Đang chấm lại...'); await api('rescore',new FormData()); load(); toast('Xong'); }
+
+// ---- ghi âm / tải file -> WAV 16 kHz mono ----
+let rec=null, chunks=[];
+async function toggleRec(){
+  const b=document.getElementById('recbtn');
+  if(rec){ rec.stop(); return; }
+  const st = await navigator.mediaDevices.getUserMedia({audio:true});
+  rec = new MediaRecorder(st); chunks=[];
+  rec.ondataavailable=e=>chunks.push(e.data);
+  rec.onstop=async()=>{ st.getTracks().forEach(t=>t.stop()); rec=null; b.textContent='Bắt đầu ghi âm'; b.classList.remove('rec');
+    await toWav(new Blob(chunks)); };
+  rec.start(); b.textContent='Dừng ghi âm'; b.classList.add('rec');
+}
+document.getElementById('file').onchange=e=>{ if(e.target.files[0]) toWav(e.target.files[0]); };
+async function toWav(blob){
+  const buf = await blob.arrayBuffer();
+  const ac = new AudioContext();
+  const a = await ac.decodeAudioData(buf);
+  const off = new OfflineAudioContext(1, Math.ceil(a.duration*16000), 16000);
+  const src = off.createBufferSource(); src.buffer=a; src.connect(off.destination); src.start();
+  const out = (await off.startRendering()).getChannelData(0);
+  const dv = new DataView(new ArrayBuffer(44+out.length*2));
+  const w=(o,s)=>[...s].forEach((c,i)=>dv.setUint8(o+i,c.charCodeAt(0)));
+  w(0,'RIFF'); dv.setUint32(4,36+out.length*2,true); w(8,'WAVEfmt '); dv.setUint32(16,16,true);
+  dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,16000,true); dv.setUint32(28,32000,true);
+  dv.setUint16(32,2,true); dv.setUint16(34,16,true); w(36,'data'); dv.setUint32(40,out.length*2,true);
+  out.forEach((v,i)=>dv.setInt16(44+i*2,Math.max(-1,Math.min(1,v))*32767,true));
+  clipWav = new Blob([dv],{type:'audio/wav'});
+  document.getElementById('cliplen').textContent = `Đoạn ${a.duration.toFixed(1)} giây đã sẵn sàng`;
+}
+async function useClip(mode){
+  if(!clipWav) return toast('Chưa có đoạn ghi âm');
+  const f = new FormData(); f.append('file',clipWav,'clip.wav');
+  try{
+    if(mode==='enroll'){ const id=document.getElementById('who2').value; f.append('speaker_id',id); f.append('name',names[id]);
+      toast((await api('enroll',f)).msg); load(); }
+    else { const r = await api('test',f);
+      document.getElementById('testres').innerHTML = r.scores.length ? 'Nhi đoán: '+r.scores.map(s=>`${s.name} ${s.score}`).join(' · ') : `Đoạn quá ngắn (${r.secs.toFixed(1)}s) hoặc chưa có giọng nào.`; }
+  }catch(e){toast(e.message)}
+}
+document.getElementById('who2').innerHTML = opts();
+load();
+</script>
+</body>
+</html>
